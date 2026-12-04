@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Word Fall — 掉字成词</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#10121a;color:#e8eaf2;font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  #wrap{max-width:560px;margin:0 auto;padding:10px 10px 16px}
+  h1{font-size:20px;text-align:center;letter-spacing:2px}
+  h1 small{display:block;font-size:12px;color:#9aa3b2;letter-spacing:1px;margin-top:2px;font-weight:400}
+  #hud{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;justify-content:space-between;background:#1a1d2b;border:1px solid #2c3149;border-radius:10px;padding:8px 12px;margin:10px 0;font-size:14px}
+  #hud .stat b{color:#ffd166}
+  #wordbar{display:flex;gap:8px;margin:0 0 10px}
+  #cur{flex:1;min-height:40px;background:#1a1d2b;border:1px solid #2c3149;border-radius:10px;padding:8px 12px;font-size:20px;letter-spacing:4px;color:#ffd166;overflow:hidden;white-space:nowrap}
+  #cur.ok{border-color:#4caf7d;color:#7ee2a8}
+  #cur.no{border-color:#e63946;color:#ff8f96}
+  button{background:#ffd166;color:#1a1d2b;border:0;border-radius:10px;padding:0 16px;font-size:15px;font-weight:700;cursor:pointer;min-height:40px}
+  button.ghost{background:#2a2f45;color:#e8eaf2}
+  #stage{position:relative}
+  canvas{display:block;width:100%;border-radius:12px;background:#171a28;border:1px solid #2c3149;touch-action:none}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:rgba(10,12,20,.86);border-radius:12px;padding:20px}
+  #overlay.hidden{display:none}
+  #overlay h2{font-size:26px;margin-bottom:10px}
+  #overlay p{color:#c6cbd8;font-size:15px;line-height:1.7;margin-bottom:6px}
+  #overlay .big{font-size:40px;color:#ffd166;font-weight:800;margin:6px 0 12px}
+  #overlay .row{display:flex;gap:10px;margin-top:12px}
+  #overlay table{margin:8px auto;color:#c6cbd8;font-size:14px;border-collapse:collapse}
+  #overlay td{padding:2px 10px;text-align:left}
+  #overlay td:last-child{color:#ffd166;text-align:right}
+  #demobanner{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#ffd166;color:#1a1d2b;font-weight:700;font-size:13px;padding:4px 12px;border-radius:20px;display:none;white-space:nowrap}
+  #foot{text-align:center;color:#6b7280;font-size:12px;margin-top:10px;line-height:1.6}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>WORD FALL <small>掉字成词 · Dig words out of a falling letter stack</small></h1>
+  <div id="hud">
+    <span class="stat">分数 <b id="hScore">0</b></span>
+    <span class="stat">时间 <b id="hTime">90</b></span>
+    <span class="stat">♥ <b id="hHeart">♥♥♥</b></span>
+    <span class="stat">等级 <b id="hLevel">1</b></span>
+    <span class="stat">倍率 <b id="hMult">×1</b></span>
+    <span class="stat">最高 <b id="hBest">0</b></span>
+    <button id="btnMute" class="ghost" type="button" style="min-height:28px;padding:0 10px;font-size:13px">音效：开</button>
+  </div>
+  <div id="wordbar">
+    <div id="cur"></div>
+    <button id="btnSubmit" type="button">提交 ↵</button>
+    <button id="btnClear" class="ghost" type="button">清空</button>
+  </div>
+  <div id="stage">
+    <canvas id="cv" width="504" height="648"></canvas>
+    <div id="demobanner">DEMO · 按任意键接管</div>
+    <div id="overlay"></div>
+  </div>
+  <div id="foot">键盘：字母选字 · Backspace 撤销 · Enter 提交 · Esc 清空 · 空格 暂停 · R 重开<br>鼠标/触屏：点露出的字母选字 · 点最后一张撤销 · 点提交按钮交词</div>
+</div>
+<script>
+'use strict';
+/* ================= utils ================= */
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const params=new URLSearchParams(location.search);
+const SEED=params.get('seed')?(parseInt(params.get('seed'),10)||1):((Math.random()*1e9)|0);
+let rng=mulberry32(SEED);
+const DEMO_PARAM=params.get('demo')==='1';
+
+/* ================= dictionary ================= */
+const WORDS_BY_LEN={3:"the and for you not are all new was can has but our one may out use any see his who web now get how its top had day two buy her add jan she set map way off did car dvd own end him per big law art usa old non why low man job too men box gay air yes hot say dec san tax got let act red key few age oct pay war nov fax yet sun rss run net put try log fun feb sep lot ask due mar pro url aug ago apr via bad far jul jun oil bit bay bar dog eur pdf usr mon com gas six pre sat zip bid fri wed inn ltd los inc win bed tue thu sea cut tel kit boy est son mac iii gmt max xml bin van ads pop int hit eye usb php etc msn fee las min aid fat saw pst tom sub led fan ten cat die pet guy dev cup vol lee bob fit met www ice llc sec bus bag ibm nor bug mid jim del joe cds lab cvs des lcd ave pic tag mix vhs fix ray dry spa con ups var won doc mom row usd eat aim les ann tip ski dan fly hey bbc tea avg sky rom toy src hip dot hiv pda dsl zum dna tim don gps acc cap ink pin raw gnu ben aol hat lib utc der cam wet ram fox arm pub hop gun sam pdt ref kid pan psp und nfl iso sum oak vat sir kim spy res sit wow que fig tab css bio pcs von sci edt sin ing ftp med leg abc jay gap biz rob era gcc asp jet par mad ken exp pen joy cpu ran jon ill lbs lay lol mph bet def nba epa ron org dad pat reg nsw ear pci tie ian mod bmw cst ceo rep mit sri toe api urw lan sms nec den aud lie crm amp usc amd eve pad rod hrs sad cal pot img rpm pee tvs egg mhz lat sur rev nyc jam rio arc mrs app roy ion fed ban zus ent odd ext amy phd cry zoo aka tee cad tcp dir val ghz hub eng ace sue gbp chi rfc seo isp ins jpg ssl opt flu mlb rap tin oem rat dos plc msg cod gen nhl gel aaa std vid fda thy tri pal mat ted gym kde tan alt pie cbs bow hon atm cms vic pos nav cab ist dam cnn lil das sys dns pty sox tub ash ali tft jvc cgi por mem tap vii bee cfr pmc mba pit mag gsm ddr rec ton gif gpl irc bra phi mls cow cet ppc div ons avi ide rpg tgp leo diy arg geo doe ati wal abs sim rna rid rip buf sol eco bat lip sap ict sku pts rrp ooo nhs aye ste col une tex cia dod neo dig nat dpi gis loc gui ver rim zen dis kay ser fwd aus hwy nam gdp pig lit una ada yrs foo gba sig duo fog str vip yea fur tar soc rug dem wav ham fbi tba sie eva rca gst bon mas len kai dom obj jar cos pac erp vpn fcc eds wax nut irs bye cdt ana eau mil lap sao gmc asn ppm ant apt inf eos vcr uri gem psi pct pas gig sas liz ccd llp boc",4:"that this with from your have more will home page free time they site what news only when here also help view been were some like than find date back list name just over year into next used work last most data make them post city such best then good well info high each very book read need many user said does mail full life know days part real item ebay must made line send type take area want long code show even much sign file link open case same both game care down size shop text rate form love john main call save york card jobs food sale teen room join west look left team week note live june plan cost july test come cart play less blog park side give sell body east club road gift hard four blue easy star hand keep baby term film head cell self away once sure cars tell able gold arts past five upon says land done ever word bill talk kids true else mark rock tips plus auto edit fast fact unit tech meet feel bank risk town girl toys golf loan wide sort half step none paul lake sony fire chat html loss face base near stay turn mean king copy drug pics cash seen port stop soon held mind lost tour menu hope wish role came fine hour bush huge kind move logo nice sent band lead went mode fund male took song cnet late fall idea tool hill maps deal hold safe feed hall anti ship paid hair tree thus wall wine vote ways rule told feet door cool asia uses java pass fees skin prev mary ring boys deep rest pool mini fish pack born race debt core sets wood rent dark host isbn fair ohio gets dead mike trip poor eyes farm lord hear goes wife hits zone jack flat flow path laws skip diet army gear lots firm jump dvds ball goal sold wind palm pain xbox oral ford edge root pink shot cold foot mass heat wild miss task soft fuel walk wait rose pick load tags guys drop rich ipod seem hire gave ones rank kong died inch snow camp fill gone fort gene disc boat icon ends cast felt soul aids flag atom iron void disk desk dave hong vice duty bear gain lack iowa knew zoom blow clip wire tape spam acid cent null zero roll bath font beta fail jazz bags wear rare bars dual rise bird lady fans dell seat bids toll cape mine whom math dogs moon fear wars kept beat arms utah hide slow nine eric spot grow rain onto diff bass hole pets ride pair runs yeah evil euro peak salt bell jeff lane kill ages plug cook perl bike lose seek tony kits soil matt exit iran keys wave holy acts mesh dean poll unix bond jean visa pure lens draw warm babe crew legs rear node lock mile mens bowl tank navy dish adam slot gray demo hate rice loop gary vary rome arab milk boot push misc alan dear beer jose jane earn twin dont bits suit chip char echo grid voip pull nasa nick plot pump anne exam ryan beds grey bold scan aged bulk pmid cute para seed peer meat alex bang bone bugs gate tone busy neck wing tiny rail tube belt luck dial gang cake semi andy cafe till shoe sand seal lies pipe deck thin sick dose lets cats greg folk okay hist lift lisa mall fell yard sean pour tion dust wiki kent adds ward roof kiss rush mpeg yoga lamp rico phil http glad wins rack boss ross anna solo tall pdas nova wake drum foto ease tabs pine tend gulf rick hunt thai fred mill burn labs sole laid clay weak blvd wise odds marc sons leaf cuba silk kate wolf fits kick meal hurt slip cuts mars caps pill meta mint spin wash aims ieee corp soap axis guns hero punk duke pace wage dawn carl coat rica doll peru nike reed mice temp vast wrap mood quiz beam tops shut ncaa thou mask coal lion goto neil beef hats surf hook cord crop lite sing tons hang hood fame eggs ruby mins stem drew tune corn puts grew trek ties brad jury tail lawn soup byte nose oclc juan thru jews trim espn quit lung todd doug sees bull cole mart tale lynn docs coin fake cure arch hdtv asin bomb harm deer oven noon cams joel proc mate chef isle slim luke comp pete spec penn midi tied dale oils sept unto pays lang stud fold phys pole mega bend moms glen lips pond tire chad josh drag ripe rely scsi nuts nail span joke univ pads inns cups foam poem asks bean bias swim nano loud rats stat cruz bios thee ruth pray pope jeep bare hung mono tile apps ciao knee prep chem pros cant sara joan duck dive fiji audi raid volt dirt acer dist geek sink grip watt pins reno polo horn prot logs snap jpeg swap flip buzz nuke boom calm fork troy zope gmbh sims tray sage suse cave wool eyed grab oops trap fool karl dies jail comm lace ugly hart ment biol rows treo gods poly ears fist mere cons taxi worn shaw expo deny bali judy trio cube rugs fate gras oval soma href benz wifi tier earl guam cite mess rope dump hose pubs mild clan sync mesa hull shed memo tide funk reel bind rand buck usgs acre lows aqua chen emma pest reef chan beth jill sofa dans viii tent dept hack dare hawk lamb junk lucy hans poet epic sake sans lean dude luis alto gore cult dash cage divx hugh jake eval ping flux muze oman rage adsl prix avon rays walt acne libs undo dana halo gays exec maui vids yale doom owen bite issn myth weed oecd dice quad dock mods hint msie buys pork barn fare asus frog",5:"about other which their there first would these click price state email world music after video where books links years order items group under games could great hotel store terms right local those using phone forum based black check index being women today south pages found house photo power while three total place think north posts media water since guide board white small times sites level hours image title shall class still money every visit tools reply value press learn print stock point sales large table start model human movie march yahoo going study staff again april never users topic below party login legal above quote story rates young field paper girls night texas poker issue range court audio light write offer given files event china needs might month major areas space cards child enter share added radio until color track least trade david green close drive short means daily beach costs style front parts early miles sound works rules final adult thing cheap third gifts cover often watch deals words linux james heart error clear makes india taken known cases quick whole later basic shows along among death speed brand stuff japan doing loans shoes entry notes force river album views plans build types lines apply asked cross weeks lower union names leave teens woman cable score shown flash ideas allow homes super asian cause focus rooms voice comes brown forms glass happy smith thank prior sport ready round built blood earth nokia italy basis award peter extra rated quite horse stars lists owner takes bring input agent valid grand trial units wrote ships metal funds guest seems trust multi grade panel floor match plant sense stage goods maybe spain youth break dance apple enjoy block civil steel songs fixed wrong hands paris fully worth peace coast grant agree blogs scale stand frame chief gives heard begin royal clean bible suite vegas chris piece sheet seven older cells looks calls whose naked lives stone tests buyer steve label scott canon waste chair phase motor shirt crime count claim patch santa alone jones saint drugs joint fresh dates upper prime limit began louis steps shops creek urban tours labor admin heavy solid theme touch goals serve magic mount smart latin avoid birth virus abuse facts faith chain moved reach sorry gamma truth films owned draft chart jesus clubs equal codes kinds teams funny tried named laser harry taxes mouse brain dream false falls stats carry hello clips brief ended eight wants alert queen sweet diego truck votes ocean signs depth train feeds route frank anime speak query rural judge bytes fight filed korea banks kelly leads brian miami wales minor noted spent davis helps cycle sleep scene drink intel rings henry guess ahead devel delta cisco alpha bonus adobe trees dress refer babes layer spend clock ratio proof empty maine ideal specs parks cream boxes hills aware shape irish firms usage mixed exist wheel angel width noise array greek sharp occur knows coach kevin plate logic sizes plain costa trail buddy setup blues scope crazy bears mouth meter fruit lewis sugar stick allen genre slide exact bound storm micro dolls paint delay pilot czech novel ultra idaho plays truly lodge broad swiss sarah clark foods guard newly raise drama bands lunch audit polls tower yours jason shell solar catch doubt tasks const doors forth bruce split twice egypt shift simon marks loved birds saved shots moore treat piano risks ports teach rapid hairy dutch boots holds pulse metro strip pearl heads logos honda bills opera asset blank humor lived tight meant plane meets tampa grace susan adams villa inner roman taste trips sides turns cache lease proud giant seats alarm usual angle vinyl worst honor eagle pants nurse quiet comic crown maker crack picks smoke craft apart blind coins gross epson actor finds fifth prize dirty wayne alive prove wings ridge modem larry skill moves throw trend rhode worse boats tells fiber graph talks bonds fraud roger crash inter grove spray roads faces mayor yield hence radar lakes diary kings flags baker shock walls ebony drawn beast dodge pizza yards woods jokes twiki globe dicke kerry ghost pride keith linda chile maria brass plaza quest trans booty acres venue vital excel modes enemy wells opens lucky thick vista chips terry flood arena grown jerry smile lands armed laura tokyo nikon candy pills tiger folks boost icons moral keeps pound roses bread tough gonna chest billy craig solve nancy tones sight towns worry reads roles glory saudi fault karen jimmy rugby fluid barry devil grass marie kenya sized manga theft swing dated shoot elite poems robot winds gnome roots noble shore loves loose slots rocks genes hosts atlas feels ralph corps liver decor texts evans fails aging alice intro clerk mills jeans fonts favor sigma xhtml aside essay camps aaron trace packs spoke arrow rough weird holes blade meals robin strap crowd cloud valve knife shelf liked adopt fotos outer tales islam nodes seeds cited skype tired steam acute stood carol stack curve amber trunk waves lamps juice chase sauce beads flows fewer proxy lanka voted bikes gates slave lycos zdnet combo haven charm basin ranch drunk toner latex delhi alien broke nepal nylon discs rocky fleet bunch cents omega civic saver grill grain wanna seeks gains spots salon turbo thats aimed reset brush spare kodak skirt honey gauge faced sixth farms cheat sandy macro laugh pitch autos perry dozen teeth cloth stamp lotus cargo salem likes tapes zones races maple depot blend julie janet phpbb probe helen lopez debug chuck ebook bingo minds xanax sunny leeds cedar blair hopes mason burns pumps mario utils pairs chose blast tommy brake congo olive cyber clone relay tears oasis angry lover rolls malta daddy ferry omaha loads motel rally dying stuck stops vocal organ lemon toxic bench rider butts bobby sheep wines salad paste katie relax sword sells coral pixel float colin paths acids dairy admit fancy samoa squad wages males chaos wheat bases unity bride begun socks essex fever drums rover flame tanks spell emily annex sudan hints wired elvis argue arise jamie chess oscar menus canal amino herbs lying drill bryan hobby tries trick myers drops wider screw blame fifty uncle jacob randy brick naval donna cabin eddie fired perth syria klein tires retro anger suits glenn handy crops guild tribe batch alter ghana edges twins amend chick thong medal walks booth indie bones breed polar msgid carey danny patio lloyd beans ellis snake julia berry ought fixes sends mazda timer tyler verse highs ellen racks nasty tumor watts forty tubes floyd queue skins exams welsh belly haiti elder sonic thumb twist ranks debut volvo penny ivory remix alias newer spice ascii donor trash manor diane disco endif minus milan shade digit lions pools lyric grave howto devon saves lobby punch gotta karma betty lucas mardi shake holly silly mercy fence diana shame fatal flesh jesse sheer witch cohen puppy kathy smell satin promo tunes lucia nerve renew locks euros rebel hired hindu kills slope nails whats rides rehab merit disks condo fairy shaft casio kitty drain monte fires panic leone onion beats merry scuba verde dried derby annie derek steal fears tuner alike sagem scout dealt bucks badge wrist heath lexus realm jenny yemen buses rouge yeast kenny yukon singh brook wives xerox sorts vsnet papua armor viral pipes laden aruba merge edgar dubai camel",6:"search online people health should system policy number please rights public school review united center travel report member before hotels office design posted within states family prices sports county access change rating during return events little movies source author around course canada credit estate select photos thread market really action series second forums better friend server issues street things person mobile offers recent stores memory social august create single latest status browse seller always result groups making future london become garden listed energy images notice others format months safety having common living called period window france region island record direct update either centre europe topics videos global player lyrics submit amount though thanks weight choose points camera domain beauty models simple friday annual google church method active figure enough higher yellow french nature orders africa growth agency monday income engine double screen across needed season effect sunday casino volume anyone silver inside mature rather supply robert skills advice career rental middle taking values coming object length client follow sample george choice artist levels letter phones summer degree button matter custom almost editor female thomas cancer reason spring answer police wanted unique survey animal mexico secure simply paypal option master valley larger impact strong ground owners cities ensure budget guides amazon retail useful trying mother joined modern senior charge normal entire output likely indian dating filter longer behind german buying allows boards string unless target except moving brands places pretty winter boston medium itself papers awards studio reader device remote theory remove visual martin manual agents repair sector jersey father quotes driver campus beyond museum former parent bottom detail switch titles basket weekly demand square nation module resort random motion forest couple giving chance vision ending listen accept lowest highly appear actual coffee easily poster closed league minute effort fields breast kansas doctor reduce enable leader israel flight pocket factor stream signed errors worked sorted myself expert became orange marine guitar saying spirit claims branch manage corner oregon tables define racing column plants avenue mental viewed moment attack damage placed dollar bridge native played shirts profit expect russia golden senate forces turned delete signal issued sexual flower passed stated hawaii covers adults script served dining dakota handle pubmed looked logged laptop nearly forgot origin gaming faster dallas bought broken alaska battle equity speech shared sounds forced height obtain remain failed secret austin andrew assets injury joseph lawyer portal gratis toward assist comics houses postal finish daniel brazil static hunter famous writer gender vendor junior ladies ticket agreed soccer import christ scheme manner matrix turkey proper inches shares colors appeal cruise disney drives dealer nearby happen miller caused luxury frames indeed easier adding mostly taylor prints suites hidden serial relief planet copies recipe permit seeing tennis bureau pieces dinner sydney stress trends fourth wilson charts census poetry lights forget sister newest extent export sweden backup spread expand jordan affect virgin raised blonde albums cheats guests hosted nevada agenda anyway tracks prince circle grants edward launch symbol crafts fiscal styles denver filled notify cables cotton dental killed border debate starts causes opened scores comedy weblog linear edited jewish linked wonder begins reform alerts assume howard leaves checks safari tested formal hockey showed cancel limits outlet winner potter modify oxford patent eating mirror kernel stocks buyers taiwan chosen greece nights behalf liquid salary saving empire resume twenty avatar helped decide guinea muscle attend shower holdem seemed finder unable insert alumni themes powers heaven norway asking blocks bodies paying carbon crisis bright header formed sheets puerto plasma banner dreams stands latina wheels router poland folder womens upload voting courts regard exists smooth strike narrow threat castle missed labels acting stored stable lesson cinema severe deluxe fabric visits flying berlin pounds desire caught marked driven bottle rubber legend python entity holder duties ethics dragon brings stereo commit jacket oracle excess stamps mining garage thongs morgan prayer cheese fetish apache fellow lounge hilton horror debian mainly ethnic occurs layout horses donate taught worker temple breaks waters prefer harris toyota vector shaved buffer purple mutual syntax prison chairs sierra desert oldest steven summit spaces escape cialis glance arcade filing foster trials tissue aspect counts priced closer shadow riding clinic korean packet funded extend dublin nelson murder grades digest rescue losses combat abroad arthur walker gordon serves palace verify copper nobody cloudy plenty throat ignore wealth vacuum writes plates essays fairly config stupid harbor puzzle rising latter repeat pupils casual polish lovely extras clause troops indoor broker trucks partly donald sensor angels deputy sealed loaded scenes finger locate wooden motors shorts johnny facing refund trembl emails cyprus makers hearts carter legacy danger widely phrase hybrid bigger diesel versus exceed babies albert graham slowly infant samuel unlike wright proven cached warren comply cherry webcam nutten quebec dennis socket silent humans analog facial talent seeker wisdom offset payday philip stages powder assess stones losing gospel knight earned parker triple cooper titans sought median herein basics carpet struct lenses binary walter warner inkjet wizard actors liable morris eminem recall picked belief bikini lookup ottawa refine bidder singer herald plugin diving invite terror thirty refers victim arrive sunset framed inform murray intent oxygen cookie canyon meters merely passes durham muslim sleeve stroke sharon gloves skiing flickr timing denied deaths rivers thumbs twelve decade titten drinks voices honest albany coding hiking pierre arabia panama athens judges walked nissan afraid norton locked fusion canvas parish coupon nurses tagged killer bishop pulled shaped farmer heroes floral fisher spears worlds guilty tablet crimes moscow thesis pixels totals afford turner spoken stayed redeem rogers regime wishes depend differ monica breath candle herbal loving deemed hacker madrid margin solely norman headed voters murphy thinks justin tricks panels tongue danish monkey invest lovers atomic approx arabic rachel chains engage quoted bronze sender spouse exotic viewer signup proved salmon butter pepper weapon burden finest realty autumn toilet ranked routes packed timely talked villas peeing brooks newton whilst prompt ebooks victor attach spider ranges trails hudson divine dialog venues shield prague pickup nascar sacred chrome oliver delays scored lambda belong barnes rabbit unions frozen scales strain yamaha hebrew gained adjust soviet treaty vienna chapel layers guided powell radius harder stuart monroe tender clouds easter praise jeremy venice hardly absent hoping bubble vessel lauren ashley scroll relate suffer retain tunnel genres beaver kijiji eagles anchor parade hiring clocks surely stylus arnold chicks cattle reload kuwait struck bridal tribal rebate meetup cycles detect butler techno immune latvia rarely martha trains metals celtic advise boxing hughes reveal watson strict saddam inline timber ruling steady hourly geneva handed intake tucson assure sodium thehun decent dayton carlos valium uganda trivia adidas harvey hazard fruits ribbon suzuki exempt dishes refuse trades superb floors speaks burton copied scotia gibson roller nicole latino mixing fitted asthma reward zambia sprint inputs genome knives honors fallen sussex gather backed alfred motels slight msgstr arrest adipex deeply marina prizes bosnia optics pursue plains lonely hereby collar racial amanda kelkoo novels safely finite kidney allied throws roster tuning gotten rocket bullet towers duncan priest ronald trance locale bundle hammer runner notion mailed arctic defend stolen agrees cheers zoning mighty holmes galaxy caring itunes buried newbie darwin milton marker sandra monaco belize robust porter jungle alpine andale cooler shapes andrea breeds rapids bailey eugene metric joshua varied grande assign tigers aurora slides lender chorus rhythm argued clarke sudden claire speeds vocals chubby burner gentle deeper worthy saints helena marion cowboy queens tribes defeat clicks harper tenant tattoo freely marcus nudist remedy genius barely pamela marble surrey belkin giants solved magnet cayman jaguar posing urgent gothic graphs patrol divide mailto boring schema prefix barrel typing harold floppy namely aerial makeup nathan tobago wicked pushed reggae saturn enzyme zshops planes tackle ambien vernon builds leslie favors potato sticks excuse strand cheque reject italic valued batman luther settle palmer scenic sewing munich celebs trusts pillow harley finals parcel rolled flavor hungry malawi curtis lesser charms trader denial thrown raises ballot angola helmet nickel wallet coated intend louise beings habits accent eleven auburn unlock pledge angela merger nextel rwanda riders remark dozens varies guards kruger granny fleece pierce",7:"contact service product support message through privacy company general january reviews program details because results address subject between special website project version section related members network systems without current control history account digital profile another quality listing content country private compare include college article provide process science english windows gallery however october library medical looking comment working against payment student problem options america example changes release request picture meeting similar schools million popular stories journal reports welcome central council archive society friends edition further updated already studies several display limited powered natural whether weather average records present written federal hosting tickets finance minutes reading usually percent getting germany various receive methods chapter manager michael florida license holiday writing effects created kingdom thought storage summary western overall package players started someone printer believe nothing certain running jewelry islands british sellers tuesday lesbian machine returns capital england culture courses airport foreign outside channel located primary numbers browser purpose feature cameras ratings chicago sources regular station rentals improve parents kitchen wedding disease perfect classic command william express success maximum warning forward flowers animals housing catalog traffic ireland testing instead leading fitness chinese opinion greater develop artists session century pacific mailing vehicle default require outdoor morning protein partner authors faculty parties mission richard ability battery defined playing virtual answers offered surface minimum variety finally updates desktop classes officer respect unknown teacher workers georgia showing benefit funding devices fiction watches careers complex spanish setting economy highest helpful monthly musical angeles changed russian largest african justice connect applied advance auction allowed correct charles selling species pricing fashion monitor trading clients actions discuss markets leather patient perhaps persons village amateur factors zealand balance replies initial fishing fantasy letters context install apparel johnson quickly dollars driving surgery brought himself diamond servers seconds arizona keyword italian freedom premium upgrade growing hearing eastern therapy entries serious samsung efforts nursing defense covered protect prevent finding affairs towards suggest charges reasons talking element quarter missing sitemap houston centers opening reserve recipes plastic produce counter failure follows weekend ontario readers jackson leaders posters parking seattle brother pattern theatre earlier sponsor indiana objects evening nuclear promote appears decided designs tourism savings graphic binding winning atlanta credits clearly enlarge revenue measure flights experts vintage exactly explore concept reality billion nations speaker offices managed toronto theater springs perform healthy drivers figures married sharing waiting banking conduct calling serving matters reduced physics extreme samples removed singles amounts contain crystal academy dynamic regions meaning posting instant viewing aspects austria utility preview despite degrees seeking phoenix comfort smoking becomes alabama achieve carried clothes circuit printed removal factory revised optical amazing feeling bedroom orlando lawyers advisor remains generic transit compact keeping attempt matches engines stephen climate alcohol walking explain smaller modules concern holding trouble dealers helping totally organic leaving cooking respond entered belgium highway booking portion biology ancient leisure learned husband britain concert adopted carrier reflect deliver lessons treated confirm neither offline replace reached enabled montana enhance adapter laptops editors threads supreme weapons episode planned antonio charged gourmet orleans prepare illegal lincoln premier consent contest chamber typical chicken sending tonight spyware formula periods attacks resorts biggest visitor gateway drawing ordered happens romance focused bargain vermont hunting cutting writers mapping indexed cartoon granted choices outlook massive denmark poverty patrick mystery journey bidding charter barbara blogger reverse deposit seminar specify formats depends editing notices detroit toshiba airline surveys sitting putting vietnam trailer gardens antique willing density hundred strange mention amended operate doctors domains siemens capture buffalo camping welfare medline massage closing monster columns cookies cruises forever captain imagine heating scripts dealing liberal livecam matthew hobbies console shipped voltage anthony loading ongoing imaging betting liberty wyoming convert analyst finland derived postage applies casinos filters capable douglas elected victory madison citizen anytime lecture genetic promise cabinet tiffany collect streets turning inquiry checked exhibit visible mercury victims burning coupons russell obvious passing awarded clinton masters alberta commons arrival pottery awesome mexican desired assumes heights firefox expense venture healing studios buttons winners rolling arrived creates tourist senator lodging stopped closely visited targets counsel invited farmers queries ukraine absence nearest cluster vendors whereas partial couples ranking simpson sublime trusted receipt knowing uniform dancing publish pioneer acrobat thermal telling coastal charity hungary segment realize insight secrets philips penalty glasses enables builder jessica stewart outcome centres charger cooling divorce shopper exposed telecom founded chronic trained tobacco roberts pension worship herself damages diverse passion defence patches divided insider pleased vitamin genuine raising billing combine examine bristol sectors grounds regards baskets studied profits florist deutsch funeral enjoyed charlie francis noticed signals symbols packard holders swedish witness collins gadgets glasgow impacts induced linking appeals illness islamic pending lebanon kennedy teenage vincent secured unusual routine toolbar wearing mounted habitat scanner integer engaged falling dropped besides moments strings torture deleted antenna assumed killing memphis harvard brokers podcast seasons latinas suppose involve younger rapidly outline holland demands careful tracked minimal lottery licence romania consult greatly cycling turkish pentium quantum largely pointer stretch permits cleaner cricket feeding olympic customs rainbow decline israeli hewlett proceed jamaica britney katrina founder dispute adverse excerpt perfume restore creator museums tracker passage jelsoft headset oakland suicide logical extract payable retired remarks decades arising railway pointed causing mistake mineral fortune claimed screens planner croatia stadium edwards costume norfolk painted artwork ethical schemes neutral bedding joining heading equally bearing seniors violent cottage mozilla anymore locator resolve melissa nigeria ceiling anybody singing optimal sucking reuters manuals watched thereof ranging repairs hanging colored routing stanley elegant renewal opposed scoring sisters critics madonna soldier mirrors assault bowling solving deviant imports suspect crucial tuition threats puzzles damaged destroy olympus starter luggage stylish grocery kenneth jackets excited recover delayed exclude anxiety spatial ceramic fingers raleigh qualify diagram beijing peoples advised calgary interim approve calcium newport indians harvest locally mothers iceland candles sailing morocco refused ecology verizon silicon compete beatles thomson seating exports heather warrant solaris royalty somehow laundry solomon placing filling imposed silence focuses trainer volumes bizrate implied packing statute satisfy shelter bahamas mixture logging hampton borders nursery staying estonia veteran streams landing signing namibia prairie reunion ecuador spirits acquire tribune viruses cheaper leasing beliefs analyze forests invalid martial execute patents accused defines packets trigger beaches folders routers pendant dresses baptist females wallace cuisine myspace theorem radical levitra elderly bolivia hottest stevens alleged compile webster curious freight eclipse shuttle affects ampland fastest injured payroll courier tribute genesis barrier bicycle letting thereby bottles bangkok jeffrey survive clinics offense protest washing enquiry closure intense showers plugins sensors freebsd heavily headers devoted hormone timothy bridges casting shortly cameron andreas warrior diploma copying grammar gregory boolean chances bizarre startup kissing reduces capitol nervous extends replica trinity handled legends exhaust farming handles skilled harmony windsor escorts coaches vessels arrange unified ignored precise invoice forming embassy rebecca amongst horizon toolbox surfing attract disable succeed leonard lending raymond midwest karaoke observe bermuda mobiles terrace replied seafood durable spencer wichita uruguay tablets futures wanting custody scratch beverly bernard fujitsu rewards beneath seventh soonest lenders fitting surplus belarus gravity guitars essence chester stomach bradley anatomy defects clarity settled folding airfare vaccine minolta implies tension lexmark eternal bennett hotmail armenia closest actress dietary marilyn findlaw matched carroll warming finnish muslims footage reveals carries tunisia bahrain consist naughty hazards insured algebra shadows sunrise weblogs belongs readily ensures lindsay legally briefly fighter retreat adapted estates borough failing andrews modular brandon balloon winston gratuit porsche hopkins infants revenge expires enemies accepts roughly sticker cornell deserve worried garbage phrases chelsea reaches quizzes planets deficit boulder coupled myanmar texture antigua thunder caution pirates origins textile indexes licking markers weights albania lasting webcams surname evident allergy twisted pokemon algeria blessed cardiff reforms lawsuit banners circles passive courage gazette hitachi coleman anaheim knights altered pontiac propose lighter tactics shorter relying refined fifteen predict acrylic shannon toddler blocked strikes dressed belfast niagara prepaid electro varying trustee tsunami scholar expedia geology coating cleared smilies boating shakira corners broader hitting aquatic gilbert ferrari outputs insulin assured mysimon ambient utilize mileage adaptor hyundai vampire relates framing picking pockets inquire realtor chassis pushing"};
+const Dict=(()=>{
+  const set=new Set();const byLen={};
+  for(const k of Object.keys(WORDS_BY_LEN)){const arr=WORDS_BY_LEN[k].split(' ');byLen[+k]=arr;for(const w of arr)set.add(w);}
+  const all=[];for(let L=3;L<=7;L++)if(byLen[L])all.push.apply(all,byLen[L]);
+  return{has:w=>set.has(w),byLen,all};
+})();
+
+/* ================= config ================= */
+const CFG={COLS:7,ROWS:9,CELL:72,DURATION:90,HEARTS:3,STEP:1/120};
+const W=CFG.COLS*CFG.CELL,H=CFG.ROWS*CFG.CELL;
+const LEN_PTS={3:30,4:60,5:100,6:160,7:250};
+const RARE=new Set(['j','q','x','z','k','v']);
+const VOWELS=new Set(['A','E','I','O','U']);
+const BAG_FREQ={A:9,B:2,C:2,D:4,E:12,F:2,G:3,H:2,I:9,J:1,K:1,L:4,M:2,N:6,O:8,P:2,Q:1,R:6,S:4,T:6,U:4,V:2,W:2,X:1,Y:2,Z:1};
+
+/* ================= bag ================= */
+const Bag=(()=>{
+  let bag=[];
+  function shuffle(a){for(let i=a.length-1;i>0;i--){const j=(rng()*(i+1))|0;const t=a[i];a[i]=a[j];a[j]=t;}}
+  function refill(){bag=[];for(const ch in BAG_FREQ)for(let i=0;i<BAG_FREQ[ch];i++)bag.push(ch);shuffle(bag);}
+  function draw(force){
+    if(!bag.length)refill();
+    if(!force)return bag.pop();
+    const isV=ch=>VOWELS.has(ch);
+    for(let k=bag.length-1;k>=0;k--){if(force==='vowel'?isV(bag[k]):!isV(bag[k]))return bag.splice(k,1)[0];}
+    refill();return draw(force);
+  }
+  return{draw,refill};
+})();
+
+/* ================= board ================= */
+let TILE_ID=1;
+const Board={
+  cols:[],falling:[],
+  reset(){this.cols=Array.from({length:CFG.COLS},()=>[]);this.falling=[];},
+  landY(col){return (CFG.ROWS-this.cols[col].length-1)*CFG.CELL;},
+  removeTiles(tiles){
+    const ids=new Set(tiles.map(t=>t.id));
+    for(let c=0;c<CFG.COLS;c++){const col=this.cols[c];for(let i=col.length-1;i>=0;i--)if(ids.has(col[i].id))col.splice(i,1);}
+  }
+};
+function makeTile(ch,col){return{id:TILE_ID++,ch:col===undefined?ch:ch,col:col,y:-CFG.CELL,bomb:false,fuse:0,fuseMax:9,stone:false,sel:false};}
+function peek(colArr,dug){
+  let n=0;
+  for(let i=colArr.length-1;i>=0;i--){const t=colArr[i];if(t.stone)return null;if(t.sel)continue;if(n===dug)return t;n++;}
+  return null;
+}
+function exposed(col){return peek(Board.cols[col],0);}
+function tileAlive(t){return Board.cols[t.col].indexOf(t)>=0;}
+
+/* canBuildPath: DFS over columns; a Qu tile consumes 'q'+'u'.
+   Returns the tiles the word would use (top-first per column), or null. */
+function canBuildPath(word){
+  const depth=new Array(CFG.COLS).fill(0);
+  const used=[];
+  function dfs(i){
+    if(i>=word.length)return true;
+    for(let c=0;c<CFG.COLS;c++){
+      const t=peek(Board.cols[c],depth[c]);
+      if(!t)continue;
+      if(t.ch==='Qu'){
+        if(word[i]==='q'&&word[i+1]==='u'){depth[c]++;used.push(t);if(dfs(i+2))return true;used.pop();depth[c]--;}
+      }else if(t.ch.toLowerCase()===word[i]){
+        depth[c]++;used.push(t);if(dfs(i+1))return true;used.pop();depth[c]--;
+      }
+    }
+    return false;
+  }
+  return dfs(0)?used.slice():null;
+}
+function canBuild(word){return !!canBuildPath(word);}
+
+/* ================= AI (pure logic: solvability + demo brain) ================= */
+const AI={
+  anyWord(){
+    for(let L=3;L<=7;L++)for(const w of Dict.byLen[L])if(canBuild(w))return true;
+    return false;
+  },
+  missingLetter(){
+    for(let L=3;L<=7;L++){
+      for(const w of Dict.byLen[L]){
+        const m=this._missing(w);
+        if(m)return m;
+      }
+    }
+    return null;
+  },
+  _missing(word){
+    const depth=new Array(CFG.COLS).fill(0);
+    function dfs(i,skipped){
+      if(i>=word.length)return skipped;
+      for(let c=0;c<CFG.COLS;c++){
+        const t=peek(Board.cols[c],depth[c]);
+        if(!t)continue;
+        if(t.ch==='Qu'){
+          if(word[i]==='q'&&word[i+1]==='u'){depth[c]++;const r=dfs(i+2,skipped);depth[c]--;if(r!==null)return r;}
+        }else if(t.ch.toLowerCase()===word[i]){
+          depth[c]++;const r=dfs(i+1,skipped);depth[c]--;if(r!==null)return r;
+        }
+      }
+      if(skipped===null){
+        const r=dfs(i+1,word[i]);
+        if(r!==null)return r;
+      }
+      return null;
+    }
+    return dfs(0,null);
+  },
+  bestWord(){
+    let best=null,bestScore=-1;
+    for(const w of Dict.all){
+      const path=canBuildPath(w);
+      if(!path)continue;
+      const hasBomb=path.some(t=>t.bomb);
+      const chain=!!G.prev&&w[0]===G.prev[G.prev.length-1];
+      const s=(hasBomb?10000:0)+(chain?1000:0)+w.length*100+(G.used.has(w)?0:500);
+      if(s>bestScore){bestScore=s;best=w;}
+    }
+    return best;
+  }
+};
+
+/* ================= bombs ================= */
+const Bomb={
+  tick(dt){
+    for(let c=0;c<CFG.COLS;c++){
+      const col=Board.cols[c];
+      for(let i=col.length-1;i>=0;i--){
+        const t=col[i];
+        if(!t.bomb||t.stone)continue;
+        t.fuse-=dt;
+        const whole=Math.ceil(t.fuse);
+        if(t.fuse<3&&t.fuse>0&&whole!==t._lastWhole){t._lastWhole=whole;Sfx.tick();}
+        if(t.fuse<=0){
+          t.bomb=false;t.stone=true;t.fuse=0;
+          if(t.sel){t.sel=false;const k=Select.list.indexOf(t);if(k>=0)Select.list.splice(k,1);}
+          G.hearts--;
+          G.shake=12;
+          Sfx.bad();
+          FX.float('炸弹超时! -1♥',W/2,160,'#ff8f96');
+          if(G.hearts<=0){endGame();return;}
+        }
+      }
+    }
+  },
+  blast(bomb){
+    for(const dc of [-1,0,1]){
+      const c=bomb.col+dc;
+      if(c<0||c>=CFG.COLS)continue;
+      const col=Board.cols[c];
+      if(!col.length)continue;
+      const top=col[col.length-1];
+      const x=(c+0.5)*CFG.CELL,y=(CFG.ROWS-col.length)*CFG.CELL+CFG.CELL/2;
+      FX.burst(x,y,'#ff9f1c',12);
+      col.pop();
+    }
+    G.shake=8;
+    Sfx.blast();
+  }
+};
+
+/* ================= select ================= */
+const Select={
+  list:[],
+  clear(){for(const t of this.list)t.sel=false;this.list=[];},
+  undo(){const t=this.list.pop();if(t)t.sel=false;},
+  prune(){this.list=this.list.filter(t=>t.sel&&tileAlive(t));}
+};
+function wordOf(list){return list.map(t=>t.ch==='Qu'?'QU':t.ch).join('').toLowerCase();}
+function typeKey(ch){
+  ch=ch.toLowerCase();
+  let best=null,bestH=-1;
+  for(let c=0;c<CFG.COLS;c++){
+    const t=exposed(c);
+    if(!t)continue;
+    if(t.ch[0].toLowerCase()!==ch)continue;
+    const h=Board.cols[c].length;
+    if(h>bestH){bestH=h;best=t;}
+  }
+  if(!best){Sfx.deny();return false;}
+  best.sel=true;Select.list.push(best);Sfx.pick();
+  return true;
+}
+
+/* ================= game state ================= */
+const G={
+  state:'TITLE',t:0,score:0,hearts:CFG.HEARTS,combo:0,prev:null,lastT:-99,chainWin:false,
+  used:null,chains:0,words:0,longest:0,maxCombo:0,spawnCd:0,graceT:0,lastCol:-1,
+  rainLeft:0,rainCd:0,rained30:false,rained60:false,ended:false,shake:0,best:0,titleT:0,demo:false
+};
+G.used=new Set();
+
+/* ================= difficulty ================= */
+const Diff={
+  at(t){
+    const p=clamp(t/CFG.DURATION,0,1);
+    return{
+      interval:1.3-0.75*p,
+      speed:3.5+5*p,
+      bombProb:t<12?0:0.06+0.12*p,
+      fuse:9-3*p,
+      level:1+Math.floor(t/15)
+    };
+  }
+};
+
+/* ================= spawn / land ================= */
+function pickCol(){
+  const ws=[];
+  for(let c=0;c<CFG.COLS;c++){
+    let w=(c===G.lastCol)?0:1;
+    if(Board.cols[c].length>=7)w*=0.25;
+    ws.push(w);
+  }
+  let sum=0;for(const w of ws)sum+=w;
+  if(sum<=0){for(let c=0;c<CFG.COLS;c++)ws[c]=1;sum=CFG.COLS;}
+  let r=rng()*sum;
+  for(let c=0;c<CFG.COLS;c++){r-=ws[c];if(r<=0)return c;}
+  return CFG.COLS-1;
+}
+function pickLetter(){
+  let v=0;
+  for(let c=0;c<CFG.COLS;c++){const t=exposed(c);if(t&&(VOWELS.has(t.ch)||t.ch==='Qu'))v++;}
+  if(!AI.anyWord()){
+    const miss=AI.missingLetter();
+    if(miss)return miss.toUpperCase();
+  }
+  if(v<2)return Bag.draw('vowel');
+  if(v>4)return Bag.draw('consonant');
+  return Bag.draw(null);
+}
+function spawnTile(d){
+  const col=pickCol();
+  G.lastCol=col;
+  const letter=pickLetter();
+  const t=makeTile(letter==='Q'?'Qu':letter,col);
+  if(G.t>=12&&G.rainLeft<=0&&rng()<d.bombProb){
+    t.bomb=true;t.fuse=d.fuse;t.fuseMax=d.fuse;
+  }
+  Board.falling.push(t);
+}
+function land(f){
+  Board.cols[f.col].push(f);
+  const lx=(f.col+0.5)*CFG.CELL,ly=(CFG.ROWS-Board.cols[f.col].length)*CFG.CELL+CFG.CELL/2;
+  FX.burst(lx,ly,'#8a93b2',3);
+  Sfx.land();
+  if(Board.cols[f.col].length>CFG.ROWS){
+    G.hearts--;
+    Board.cols[f.col].splice(Math.max(0,Board.cols[f.col].length-4),4);
+    Select.prune();
+    G.graceT=1.5;G.shake=10;
+    Sfx.bad();
+    FX.float('溢出! -1♥',W/2,120,'#ff8f96');
+  }
+}
+function prefill(){
+  for(let tries=0;tries<60;tries++){
+    Board.reset();
+    for(let r=0;r<2;r++)for(let c=0;c<CFG.COLS;c++){
+      const ch=Bag.draw(null);
+      Board.cols[c].push(makeTile(ch==='Q'?'Qu':ch,c));
+    }
+    let n=0;
+    for(const w of Dict.byLen[3]){if(canBuild(w)){n++;if(n>=3)break;}}
+    if(n>=3)return;
+  }
+}
+
+/* ================= scoring / submit ================= */
+function submit(){
+  if(!Select.list.length)return;
+  const w=wordOf(Select.list);
+  if(w.length<3||!Dict.has(w)){G.combo=0;G.shake=6;Sfx.bad();return;}
+  const now=G.t,repeat=G.used.has(w);
+  const inWindow=now-G.lastT<=(G.chainWin?7:5);
+  if(!repeat)G.combo=inWindow?Math.min(G.combo+1,3):0;
+  if(G.combo>G.maxCombo)G.maxCombo=G.combo;
+  const chain=!!G.prev&&w[0]===G.prev[G.prev.length-1];
+  let pts=LEN_PTS[Math.min(w.length,7)]||250;
+  for(const ch of w)if(RARE.has(ch))pts+=10;
+  pts*=(1+G.combo)*(chain?2:1)*(repeat?0.5:1);
+  const bombs=Select.list.filter(t=>t.bomb);
+  for(const b of bombs)Bomb.blast(b);
+  const bombBonus=bombs.length*100;
+  const total=Math.round(pts)+bombBonus;
+  G.score+=total;
+  G.used.add(w);G.prev=w;G.lastT=now;G.chainWin=chain;
+  if(chain)G.chains++;
+  if(w.length>G.longest)G.longest=w.length;
+  G.words++;
+  FX.float(w.toUpperCase()+' +'+total,W/2,200,chain?'#ffd166':'#7ee2a8');
+  FX.burst(W/2,190,chain?'#ffd166':'#7ee2a8',8);
+  if(chain)FX.float('CHAIN ×2',W/2,240,'#ffd166');
+  if(bombs.length)FX.float('拆弹 +'+bombBonus,W/2,270,'#ff9f1c');
+  Sfx.good(chain);
+  Board.removeTiles(Select.list);
+  Select.clear();
+}
+
+/* ================= fx / sfx / store ================= */
+const floats=[],parts=[];
+const FX={
+  float(text,x,y,color){floats.push({text:text,x:x,y:y,color:color,ttl:1.2});},
+  burst(x,y,color,n){for(let i=0;i<(n||10);i++)parts.push({x:x,y:y,vx:(Math.random()-0.5)*260,vy:-Math.random()*220-40,color:color,ttl:0.6+Math.random()*0.4});}
+};
+const Sfx={
+  ctx:null,muted:false,
+  ensure(){if(!this.ctx){try{this.ctx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(this.ctx&&this.ctx.state==='suspended')this.ctx.resume();},
+  tone(f,d,type,v){if(this.muted||!this.ctx)return;try{const t=this.ctx.currentTime;const o=this.ctx.createOscillator(),g=this.ctx.createGain();o.type=type||'sine';o.frequency.value=f;g.gain.setValueAtTime(v||0.06,t);g.gain.exponentialRampToValueAtTime(0.001,t+(d||0.07));o.connect(g);g.connect(this.ctx.destination);o.start(t);o.stop(t+(d||0.07));}catch(e){}},
+  pick(){this.tone(520,0.05,'sine',0.05);},
+  land(){this.tone(170,0.04,'triangle',0.03);},
+  blast(){this.tone(90,0.25,'sawtooth',0.12);const s=this;setTimeout(function(){s.tone(55,0.2,'sawtooth',0.1);},40);},
+  tick(){this.tone(980,0.04,'square',0.04);},
+  good(chain){this.tone(660,0.08);const s=this;setTimeout(function(){s.tone(chain?880:780,0.1);},60);},
+  bad(){this.tone(160,0.12,'sawtooth',0.05);},
+  deny(){this.tone(200,0.05,'square',0.04);}
+};
+const Store={
+  load(){try{return parseInt(localStorage.getItem('wordfall_best'),10)||0;}catch(e){return 0;}},
+  save(v){try{localStorage.setItem('wordfall_best',String(v));}catch(e){}}
+};
+
+/* ================= flow ================= */
+function startGame(){
+  Board.reset();Bag.refill();
+  G.state='PLAYING';G.t=0;G.score=0;G.hearts=CFG.HEARTS;G.combo=0;G.maxCombo=0;G.prev=null;G.lastT=-99;
+  G.chainWin=false;G.used=new Set();G.chains=0;G.words=0;G.longest=0;
+  G.spawnCd=0.8;G.graceT=0;G.lastCol=-1;G.rainLeft=0;G.rainCd=0;G.rained30=false;G.rained60=false;
+  G.ended=false;G.shake=0;G.demo=false;
+  $('demobanner').style.display='none';
+  Select.clear();floats.length=0;parts.length=0;
+  prefill();
+  hideOverlay();
+}
+/* ================= demo autoplay ================= */
+const DemoAI={queue:[],target:null,thinkCd:0.5,typeCd:0};
+function startDemo(){
+  startGame();
+  G.state='DEMO';G.demo=true;
+  $('demobanner').style.display='block';
+  DemoAI.queue=[];DemoAI.target=null;DemoAI.thinkCd=0.5;DemoAI.typeCd=0;
+}
+function demoStep(dt){
+  if(G.state!=='DEMO')return;
+  if(DemoAI.queue.length){
+    DemoAI.typeCd-=dt;
+    if(DemoAI.typeCd<=0){
+      typeKey(DemoAI.queue.shift());
+      DemoAI.typeCd=0.12;
+      if(!DemoAI.queue.length){
+        if(DemoAI.target&&wordOf(Select.list)===DemoAI.target)submit();
+        else Select.clear();
+        DemoAI.target=null;
+      }
+    }
+  }else{
+    DemoAI.thinkCd-=dt;
+    if(DemoAI.thinkCd<=0){
+      const w=AI.bestWord();
+      if(w){DemoAI.target=w;DemoAI.queue=w.split('');DemoAI.typeCd=0;}
+      DemoAI.thinkCd=0.45;
+    }
+  }
+}
+function endGame(){
+  if(G.ended)return;G.ended=true;
+  G.state='RESULT';
+  G.newBest=false;
+  if(!G.demo&&G.score>G.best){G.best=G.score;Store.save(G.best);G.newBest=true;}
+  showResult();
+}
+function pauseGame(){
+  if(G.state!=='PLAYING')return;
+  G.state='PAUSED';
+  showPause();
+}
+function resumeGame(){
+  if(G.state!=='PAUSED')return;
+  G.state='PLAYING';hideOverlay();
+}
+
+/* ================= update ================= */
+function update(dt){
+  G.t+=dt;
+  if(G.t>=CFG.DURATION){endGame();return;}
+  const d=Diff.at(G.t);
+  if(G.rainLeft>0){
+    G.rainCd-=dt;
+    if(G.rainCd<=0){spawnTile(d);G.rainLeft--;G.rainCd=0.16;}
+  }else if((G.spawnCd-=dt)<=0&&G.graceT<=0){spawnTile(d);G.spawnCd=d.interval;}
+  G.graceT=Math.max(0,G.graceT-dt);
+  if(!G.rained30&&G.t>=30){G.rained30=true;G.rainLeft=5;G.rainCd=0;}
+  if(!G.rained60&&G.t>=60){G.rained60=true;G.rainLeft=5;G.rainCd=0;}
+  for(let i=Board.falling.length-1;i>=0;i--){
+    const f=Board.falling[i];
+    f.y+=d.speed*CFG.CELL*dt;
+    if(f.y>=Board.landY(f.col)){Board.falling.splice(i,1);land(f);}
+  }
+  Bomb.tick(dt);
+  if(G.hearts<=0)endGame();
+  if(G.state==='DEMO')demoStep(dt);
+}
+
+/* ================= render ================= */
+const cv=$('cv'),ctx=cv.getContext('2d');
+let DPR=1,lastDt=0;
+function fitCanvas(){DPR=Math.min(window.devicePixelRatio||1,2);cv.width=W*DPR;cv.height=H*DPR;}
+window.addEventListener('resize',fitCanvas);fitCanvas();
+function rr(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+}
+function drawTile(t,x,y,lift){
+  const s=CFG.CELL-8;
+  ctx.save();
+  if(lift)ctx.translate(0,-4);
+  if(t.stone){
+    ctx.fillStyle='#555660';rr(x,y,s,s,10);ctx.fill();
+    ctx.strokeStyle='#33343f';ctx.lineWidth=2;rr(x,y,s,s,10);ctx.stroke();
+    ctx.strokeStyle='#7c7d8c';ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(x+14,y+14);ctx.lineTo(x+s-14,y+s-14);ctx.moveTo(x+s-14,y+14);ctx.lineTo(x+14,y+s-14);ctx.stroke();
+  }else{
+    const isV=VOWELS.has(t.ch)||t.ch==='Qu';
+    ctx.fillStyle=t.sel?'#ffd166':(t.bomb?'#c1272d':(isV?'#3a4a6b':'#2a2f45'));
+    rr(x,y,s,s,10);ctx.fill();
+    ctx.strokeStyle=t.sel?'#fff3c4':(t.bomb?'#ff6b6b':'#454b66');ctx.lineWidth=t.sel?3:1.5;rr(x,y,s,s,10);ctx.stroke();
+    ctx.fillStyle=t.sel?'#1a1d2b':'#ffffff';
+    ctx.font='bold '+(t.ch==='Qu'?26:34)+'px sans-serif';
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(t.ch,x+s/2,y+s/2+2);
+    if(t.bomb){
+      const frac=clamp(t.fuse/t.fuseMax,0,1);
+      ctx.strokeStyle=frac<0.34?'#ff3b30':'#ffffff';
+      ctx.lineWidth=4;
+      ctx.beginPath();
+      ctx.arc(x+s/2,y+s/2,s/2-3,-Math.PI/2,-Math.PI/2+2*Math.PI*frac);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function render(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,W,H);
+  ctx.save();
+  if(G.shake>0.5){ctx.translate((Math.random()-0.5)*G.shake,(Math.random()-0.5)*G.shake);G.shake*=0.88;}
+  ctx.fillStyle='#171a28';ctx.fillRect(-20,-20,W+40,H+40);
+  ctx.strokeStyle='#22263a';ctx.lineWidth=1;
+  for(let c=1;c<CFG.COLS;c++){ctx.beginPath();ctx.moveTo(c*CFG.CELL,0);ctx.lineTo(c*CFG.CELL,H);ctx.stroke();}
+  for(let r=1;r<CFG.ROWS;r++){ctx.beginPath();ctx.moveTo(0,r*CFG.CELL);ctx.lineTo(W,r*CFG.CELL);ctx.stroke();}
+  for(let c=0;c<CFG.COLS;c++){
+    const col=Board.cols[c];
+    for(let i=0;i<col.length;i++){
+      const t=col[i];
+      drawTile(t,c*CFG.CELL+4,(CFG.ROWS-1-i)*CFG.CELL+4,t.sel);
+    }
+  }
+  for(const f of Board.falling)drawTile(f,f.col*CFG.CELL+4,f.y+4,false);
+  for(let i=parts.length-1;i>=0;i--){
+    const p=parts[i];p.ttl-=lastDt;
+    if(p.ttl<=0){parts.splice(i,1);continue;}
+    p.x+=p.vx*lastDt;p.y+=p.vy*lastDt;p.vy+=500*lastDt;
+    ctx.globalAlpha=Math.max(0,p.ttl);
+    ctx.fillStyle=p.color;ctx.fillRect(p.x-3,p.y-3,6,6);
+    ctx.globalAlpha=1;
+  }
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(let i=floats.length-1;i>=0;i--){
+    const f=floats[i];f.ttl-=lastDt;f.y-=34*lastDt;
+    if(f.ttl<=0){floats.splice(i,1);continue;}
+    ctx.globalAlpha=Math.min(1,f.ttl);
+    ctx.font='bold 22px sans-serif';ctx.fillStyle=f.color;
+    ctx.fillText(f.text,f.x,f.y);
+    ctx.globalAlpha=1;
+  }
+  ctx.restore();
+}
+
+/* ================= HUD / overlay ================= */
+function updateHUD(){
+  $('hScore').textContent=G.score;
+  $('hTime').textContent=Math.max(0,Math.ceil(CFG.DURATION-G.t));
+  $('hHeart').textContent='♥'.repeat(Math.max(0,G.hearts))+'♡'.repeat(Math.max(0,CFG.HEARTS-G.hearts));
+  $('hLevel').textContent=1+Math.floor(G.t/15);
+  $('hMult').textContent='×'+(1+G.combo)+(G.chainWin?' +CHAIN':'');
+  $('hBest').textContent=G.best;
+  const cur=$('cur');
+  const w=wordOf(Select.list);
+  cur.textContent=w?Select.list.map(t=>t.ch).join(''):'';
+  cur.className='';
+  if(w.length>=3)cur.className=Dict.has(w)?'ok':'no';
+}
+function showOverlay(html){const o=$('overlay');o.innerHTML=html;o.classList.remove('hidden');}
+function hideOverlay(){$('overlay').classList.add('hidden');}
+function showTitle(){
+  G.state='TITLE';G.titleT=0;
+  showOverlay(
+    '<h2>WORD FALL</h2>'+
+    '<p>字母不断掉进 7 列里堆起来。<br>只能用每列最上面露出的字母拼词。<br>新词首字母接上词尾字母，分数 ×2。</p>'+
+    '<p>90 秒 · 3 颗心 · 炸弹超时会变石块堵住整列</p>'+
+    '<div class="row"><button id="btnStart" type="button">开始玩</button></div>'+
+    '<p style="margin-top:10px">最高分：'+G.best+'　·　3 秒后自动播放演示</p>'
+  );
+  $('btnStart').addEventListener('click',function(){Sfx.ensure();startGame();});
+}
+function showResult(){
+  const words=Array.from(G.used);
+  showOverlay(
+    '<h2>时间到！'+(G.demo?'（演示）':'')+'</h2>'+
+    (G.newBest?'<p style="color:#ffd166;font-weight:700">★ 新纪录！★</p>':'')+
+    '<div class="big">'+G.score+' 分</div>'+
+    '<table>'+
+    '<tr><td>拼出单词</td><td>'+G.words+' 个</td></tr>'+
+    '<tr><td>最长单词</td><td>'+(G.longest||'—')+' 字母</td></tr>'+
+    '<tr><td>最高连击</td><td>×'+(1+G.maxCombo)+'</td></tr>'+
+    '<tr><td>接龙次数</td><td>'+G.chains+' 次</td></tr>'+
+    '<tr><td>最高分</td><td>'+G.best+'</td></tr>'+
+    '</table>'+
+    '<p style="font-size:13px">'+(words.length?words.slice(0,12).join(' · '):'一个词都没拼出来…')+'</p>'+
+    '<div class="row"><button id="btnAgain" type="button">再来一局 (R)</button></div>'
+  );
+  $('btnAgain').addEventListener('click',function(){Sfx.ensure();startGame();});
+}
+function showPause(){
+  showOverlay('<h2>已暂停</h2><p>按空格或点下面继续</p><div class="row"><button id="btnResume" type="button">继续 (空格)</button></div>');
+  $('btnResume').addEventListener('click',function(){resumeGame();});
+}
+
+/* ================= input ================= */
+document.addEventListener('keydown',function(e){
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  Sfx.ensure();
+  if(G.state==='TITLE'){
+    if(e.key.length===1||e.key==='Enter'){startGame();}
+    return;
+  }
+  if(G.state==='DEMO'){startGame();return;}
+  if(G.state==='RESULT'){
+    if(e.key==='r'||e.key==='R'||e.key==='Enter')startGame();
+    return;
+  }
+  if(G.state==='PAUSED'){
+    if(e.key===' '||e.key==='Enter'){e.preventDefault();resumeGame();}
+    return;
+  }
+  if(G.state!=='PLAYING')return;
+  if(e.key.length===1&&((e.key>='a'&&e.key<='z')||(e.key>='A'&&e.key<='Z'))){typeKey(e.key);}
+  else if(e.key==='Backspace'){e.preventDefault();Select.undo();}
+  else if(e.key==='Enter'){submit();}
+  else if(e.key==='Escape'){Select.clear();}
+  else if(e.key===' '){e.preventDefault();pauseGame();}
+  if(e.repeat)return;
+});
+cv.addEventListener('pointerdown',function(e){
+  Sfx.ensure();
+  if(G.state==='TITLE'){startGame();return;}
+  if(G.state==='DEMO'){startGame();return;}
+  if(G.state==='RESULT')return;
+  if(G.state==='PAUSED'){resumeGame();return;}
+  if(G.state!=='PLAYING')return;
+  const r=cv.getBoundingClientRect();
+  const x=(e.clientX-r.left)*(W/r.width);
+  const y=(e.clientY-r.top)*(H/r.height);
+  const col=Math.floor(x/CFG.CELL);
+  if(col<0||col>=CFG.COLS)return;
+  const row=Math.floor(y/CFG.CELL);
+  const idx=CFG.ROWS-1-row;
+  const arr=Board.cols[col];
+  if(idx<0||idx>=arr.length)return;
+  const t=arr[idx];
+  const exp=exposed(col);
+  if(t.sel&&Select.list.length&&Select.list[Select.list.length-1]===t){Select.undo();return;}
+  if(exp===t){t.sel=true;Select.list.push(t);Sfx.pick();}
+});
+cv.addEventListener('dblclick',function(){
+  if(G.state==='PLAYING')submit();
+});
+$('btnSubmit').addEventListener('click',function(){
+  Sfx.ensure();
+  if(G.state==='PLAYING')submit();
+});
+$('btnClear').addEventListener('click',function(){Select.clear();});
+$('btnMute').addEventListener('click',function(){
+  Sfx.ensure();Sfx.muted=!Sfx.muted;
+  $('btnMute').textContent=Sfx.muted?'音效：关':'音效：开';
+});
+$('demobanner').addEventListener('click',function(){
+  if(G.state==='DEMO')startGame();
+});
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden&&G.state==='PLAYING')pauseGame();
+});
+
+/* ================= main loop ================= */
+let last=0,acc=0;
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min(((now-last)/1000)||0,0.05);last=now;lastDt=dt;
+  if(G.state==='TITLE'){
+    G.titleT+=dt;
+    if(G.titleT>=3)startDemo();
+  }
+  if(G.state==='PLAYING'||G.state==='DEMO'){
+    acc+=dt;
+    let guard=0;
+    while(acc>=CFG.STEP&&guard++<40){update(CFG.STEP);acc-=CFG.STEP;if(G.state!=='PLAYING'&&G.state!=='DEMO'){acc=0;break;}}
+  }
+  render();
+  updateHUD();
+}
+G.best=Store.load();
+showTitle();
+if(DEMO_PARAM)startDemo();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

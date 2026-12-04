@@ -31,6 +31,13 @@ import {
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Fail fast with a readable message when game/ is absent: without this,
+// cpSync throws a raw Node error instead of the dossier refusal report.
+if (!existsSync(join(here, 'game'))) {
+  console.error('main.ts: game/ is missing (it is a directory of static files, its index.html at its root)');
+  process.exit(1);
+}
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
